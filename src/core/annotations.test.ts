@@ -18,6 +18,7 @@ import {
   withColor,
   withVisibility,
   withTranscript,
+  withRetake,
   type Anchor,
   type Annotation,
   type PdfRect,
@@ -644,5 +645,92 @@ describe('clean-up records and schema v2', () => {
         isAnnotation(createHighlight({ documentId: 'doc', anchor: block })),
       ).toBe(true)
     })
+  })
+})
+
+describe('withRetake', () => {
+  const anchor: Anchor = {
+    type: 'text',
+    page: 1,
+    quote: 'the old bound',
+    rects: [{ x: 0, y: 0, width: 10, height: 10 }],
+  }
+  const first = {
+    mimeType: 'audio/webm',
+    durationMs: 5_000,
+    recordedAt: '2026-11-29T16:00:00.000Z',
+    transcript: {
+      raw: 'needs a ref',
+      provider: 'openai/gpt-4o-transcribe',
+      transcribedAt: '2026-11-29T16:00:04.000Z',
+    },
+  }
+  const retake = {
+    mimeType: 'audio/mp4',
+    durationMs: 3_000,
+    recordedAt: '2026-11-29T17:00:00.000Z',
+    transcript: {
+      raw: 'cite the original bound here',
+      provider: 'openai/gpt-4o-transcribe',
+      transcribedAt: '2026-11-29T17:00:05.000Z',
+    },
+  }
+  const cleanUp = {
+    provider: 'anthropic',
+    model: 'claude-test',
+    createdAt: '2026-11-29T16:01:00.000Z',
+    promptVersion: 1,
+  }
+
+  it('swaps in the new take, keeps its raw text and drops the old polish', () => {
+    const c = createComment({
+      documentId: 'doc',
+      anchor,
+      body: 'Needs a reference.',
+      voice: first,
+      cleanUp,
+    })
+    const updated = withRetake(
+      c,
+      retake,
+      'Cite the original bound here.',
+      new Date('2026-11-29T17:01:00.000Z'),
+    )
+    expect(updated.voice).toEqual(retake)
+    expect(updated.body).toBe('Cite the original bound here.')
+    expect(updated.cleanUp).toBeUndefined()
+    expect(updated.updatedAt).toBe('2026-11-29T17:01:00.000Z')
+    expect(updated.createdAt).toBe(c.createdAt)
+    expect(c.voice).toEqual(first)
+    expect(c.cleanUp).toEqual(cleanUp)
+  })
+
+  it('attaches a take to a typed note', () => {
+    const c = createComment({ documentId: 'doc', anchor, body: 'typed' })
+    expect(withRetake(c, retake, retake.transcript.raw).voice).toEqual(retake)
+  })
+
+  it('rejects a take without a valid transcript', () => {
+    const c = createComment({ documentId: 'doc', anchor, body: 'x' })
+    const { transcript: _dropped, ...bare } = retake
+    expect(() => withRetake(c, bare, 'x')).toThrow(/valid recording/)
+    expect(() =>
+      withRetake(c, { ...retake, recordedAt: 'yesterday' }, 'x'),
+    ).toThrow(/valid recording/)
+  })
+
+  it('still needs a suggestion to change the text', () => {
+    const s = createSuggestion({
+      documentId: 'doc',
+      anchor,
+      body: 'the new bound',
+      voice: first,
+    })
+    expect(() => withRetake(s, retake, 'the old bound')).toThrow(
+      /must change the text/,
+    )
+    expect(withRetake(s, retake, 'a tighter bound').body).toBe(
+      'a tighter bound',
+    )
   })
 })

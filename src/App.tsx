@@ -87,7 +87,7 @@ import {
   NO_STORED_DOCUMENTS,
   storedDocumentsFrom,
 } from './core/storedDocuments'
-import { useAnnotations } from './hooks/useAnnotations'
+import { useAnnotations, type Retake } from './hooks/useAnnotations'
 import { useAutoTranscribeConsent } from './hooks/useAutoTranscribeConsent'
 import { useAsk } from './hooks/useAsk'
 import { useCleanUp } from './hooks/useCleanUp'
@@ -712,6 +712,10 @@ function App() {
     await store.updateBody(note.id, body)
   }
 
+  async function replaceRecording(note: Note, take: Retake) {
+    await store.replaceRecording(note.id, take)
+  }
+
   async function updateVisibility(a: Annotation, visibility: Visibility) {
     await store.updateVisibility(a.id, visibility)
   }
@@ -983,6 +987,9 @@ function App() {
             onAsk={askStored}
             onDeleteAnswer={deleteAnswer}
             arrivals={arrivals}
+            transcribe={transcription.request}
+            autoTranscribe={transcription.auto}
+            onReplaceRecording={replaceRecording}
           />
         )}
       </div>

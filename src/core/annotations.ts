@@ -374,6 +374,30 @@ export function withBody<N extends Note>(
   return updated
 }
 
+/**
+ * Replaces a note's recording with a new take the user dictated while
+ * editing, and its text with what they kept of it. The take's raw transcript
+ * is stored verbatim beside its audio, so the rule that a recording's raw
+ * text is never lost still holds; the earlier take goes, by the user's Save.
+ * A polish record described the earlier transcript, so it is dropped.
+ */
+export function withRetake<N extends Note>(
+  note: N,
+  voice: VoiceNote,
+  body: string,
+  now: Date = new Date(),
+): N {
+  if (!isVoiceNote(voice) || !voice.transcript) {
+    throw new Error(
+      `A new take needs a valid recording and its transcript: ${JSON.stringify(voice)}`,
+    )
+  }
+  const updated: N = { ...note, body, voice, updatedAt: now.toISOString() }
+  delete updated.cleanUp
+  if (updated.kind === 'suggestion') assertSuggestionChanges(updated)
+  return updated
+}
+
 /** Recolors a highlight from the palette; nothing else moves. */
 export function withColor(
   highlight: Highlight,
