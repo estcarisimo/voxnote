@@ -6,6 +6,7 @@ import {
   isNote,
   withBody,
   withColor,
+  withRetake,
   withTranscript,
   withVisibility,
   type Anchor,
@@ -49,6 +50,14 @@ export type NewNote =
       cleanUp?: CleanUp
     }
 
+/** A new take dictated while editing a note, with the text kept from it. */
+export interface Retake {
+  /** Must carry the take's transcript. */
+  voice: VoiceNote
+  audio: Blob
+  body: string
+}
+
 interface AnnotationsState {
   annotations: Annotation[]
   /** False until the store for the current document has loaded. */
@@ -58,6 +67,11 @@ interface AnnotationsState {
   addHighlight: (anchor: Anchor, color?: HighlightColor) => Promise<Highlight>
   addNote: (input: NewNote) => Promise<Note>
   updateBody: (id: string, body: string) => Promise<Note>
+  /**
+   * Replaces a note's recording with a new take, stored with its audio and
+   * raw transcript, and sets the body; the earlier recording is dropped.
+   */
+  replaceRecording: (id: string, take: Retake) => Promise<Note>
   /** Marks an annotation private or for the author. */
   updateVisibility: (id: string, visibility: Visibility) => Promise<Annotation>
   /** Recolors a highlight from the palette. */
@@ -261,6 +275,31 @@ export function useAnnotations(
     [current, apply, serialize],
   )
 
+  const replaceRecording = useCallback(
+    async (id: string, take: Retake) => {
+      if (!current) throw new Error('Annotation store is not ready')
+      return serialize(current.documentId, async (state) => {
+        const existing = state.annotations.find((a) => a.id === id)
+        if (!existing || !isNote(existing)) {
+          throw new Error(`No comment or suggestion with id ${id}`)
+        }
+        if (take.audio.size === 0) throw new Error('The new take is empty')
+        const updated = withRetake(existing, take.voice, take.body)
+        // The note and its audio are written in one transaction.
+        await state.store.put(
+          updated,
+          { id, blob: take.audio },
+          labelRef.current,
+        )
+        apply(state.documentId, (list) =>
+          list.map((a) => (a.id === id ? updated : a)),
+        )
+        return updated
+      })
+    },
+    [current, apply, serialize],
+  )
+
   const updateVisibility = useCallback(
     async (id: string, visibility: Visibility) => {
       if (!current) throw new Error('Annotation store is not ready')
@@ -406,6 +445,7 @@ export function useAnnotations(
     addHighlight,
     addNote,
     updateBody,
+    replaceRecording,
     updateVisibility,
     updateColor,
     setTranscript,

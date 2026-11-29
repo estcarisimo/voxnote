@@ -87,7 +87,7 @@ import {
   NO_STORED_DOCUMENTS,
   storedDocumentsFrom,
 } from './core/storedDocuments'
-import { useAnnotations } from './hooks/useAnnotations'
+import { useAnnotations, type Retake } from './hooks/useAnnotations'
 import { useAutoTranscribeConsent } from './hooks/useAutoTranscribeConsent'
 import { useAsk } from './hooks/useAsk'
 import { useCleanUp } from './hooks/useCleanUp'
@@ -712,6 +712,10 @@ function App() {
     await store.updateBody(note.id, body)
   }
 
+  async function replaceRecording(note: Note, take: Retake) {
+    await store.replaceRecording(note.id, take)
+  }
+
   async function updateVisibility(a: Annotation, visibility: Visibility) {
     await store.updateVisibility(a.id, visibility)
   }
@@ -983,6 +987,9 @@ function App() {
             onAsk={askStored}
             onDeleteAnswer={deleteAnswer}
             arrivals={arrivals}
+            transcribe={transcription.request}
+            autoTranscribe={transcription.auto}
+            onReplaceRecording={replaceRecording}
           />
         )}
       </div>
@@ -994,22 +1001,6 @@ function App() {
             revokeAll: () => autoConsents.revoke(null),
           }}
           onClose={() => setSettingsOpen(false)}
-        />
-      )}
-      {transcription.pending && !transcription.pending.automatic && (
-        <TranscribeDialog
-          key={transcription.pending.id}
-          input={transcription.pending.input}
-          provider={transcription.pending.provider}
-          language={providers.settings.language}
-          offerStanding={transcription.pending.offerStanding}
-          onConfirm={transcription.confirm}
-          onDone={(t) =>
-            transcription.finish(t, transcription.pending ?? undefined)
-          }
-          onCancel={() =>
-            transcription.finish(null, transcription.pending ?? undefined)
-          }
         />
       )}
       {cleanUpFlow.pending && (
@@ -1040,6 +1031,25 @@ function App() {
           onConfirm={askFlow.confirm}
           onKeep={(a) => askFlow.finish(a, askFlow.pending ?? undefined)}
           onCancel={() => askFlow.finish(null, askFlow.pending ?? undefined)}
+          transcribe={transcription.request}
+          autoTranscribe={transcription.auto}
+        />
+      )}
+      {/* Last: a follow-up dictated in the Ask dialog opens it on top. */}
+      {transcription.pending && !transcription.pending.automatic && (
+        <TranscribeDialog
+          key={transcription.pending.id}
+          input={transcription.pending.input}
+          provider={transcription.pending.provider}
+          language={providers.settings.language}
+          offerStanding={transcription.pending.offerStanding}
+          onConfirm={transcription.confirm}
+          onDone={(t) =>
+            transcription.finish(t, transcription.pending ?? undefined)
+          }
+          onCancel={() =>
+            transcription.finish(null, transcription.pending ?? undefined)
+          }
         />
       )}
       {pickers}

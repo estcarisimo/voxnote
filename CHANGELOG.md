@@ -8,6 +8,35 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- **Dictate when editing a note.** The sidebar's edit box for a comment or
+  suggestion now has a **🎤 Dictate** button next to the text: record a new
+  take, tap **Stop**, and its transcript replaces the text in the box, ready
+  to edit. Stop opens the same consent dialog as **Transcribe…** (or, with
+  auto-transcribe on for the document, sends at once and says so while
+  recording), so nothing leaves the device without the disclosure. On
+  **Save** the new take becomes the note's recording: its audio and its raw
+  transcript are stored verbatim, the earlier recording and transcript are
+  replaced (the editor says so before you save), and a polish made from the
+  earlier transcript is dropped. **Cancel** keeps the note as it was. A
+  cancelled or failed transcription keeps the take to send again or discard,
+  and an empty transcript is reported instead of clearing the text. Save and
+  Cancel wait while a take is recorded or transcribed. Verified with unit and
+  component tests against a fake recorder and transcriber; not yet tried on
+  an iPad.
+- **Dictate follow-up questions.** In an Ask thread, the follow-up box under
+  an answer (in the Ask dialog and in the sidebar thread) now has a
+  **🎤 Dictate** button, so a conversation started by voice can go on by
+  voice. Stop sends the recording through the same transcription consent
+  step as a comment (or at once, when auto-transcribe is on for the
+  document), and the raw transcript goes into the box, after anything
+  already typed, to read or edit before **Ask…** or **Keep and ask…**. The
+  follow-up's recording stays in memory and is dropped once its text
+  arrives; only the question text is kept with the answer. Ask and Keep
+  wait while a dictation is recording or transcribing. When the consent
+  dialog opens over the Ask dialog, Escape and Tab now act only on the
+  dialog on top, and focus goes back to the Ask dialog when the consent
+  dialog closes. Verified with component tests and a stand-in recorder; not yet tried
+  on an iPad.
 - **Claude models follow Anthropic's releases.** The Polish model menu for
   Anthropic now offers the newest model of each Claude family your key can
   use, as Anthropic lists them: under **AI keys**, **Update model list**

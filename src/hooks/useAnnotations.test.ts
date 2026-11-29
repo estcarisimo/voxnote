@@ -6,25 +6,27 @@ import {
   type Annotation,
   type TextAnchor,
 } from '../core/annotations'
-import type { AnnotationStore } from '../core/store'
+import type { AnnotationStore, AudioRecord } from '../core/store'
 import { useAnnotations } from './useAnnotations'
 
 // An in-memory store: this test is about React state, not IndexedDB.
 vi.mock('../core/store', () => ({
   openAnnotationStore: async (): Promise<AnnotationStore> => {
     const rows = new Map<string, Annotation>()
+    const audio = new Map<string, AudioRecord>()
     return {
       list: async (documentId) =>
         [...rows.values()].filter((a) => a.documentId === documentId),
-      put: async (annotation) => {
+      put: async (annotation, record) => {
         rows.set(annotation.id, annotation)
+        if (record) audio.set(record.id, record)
       },
       putMany: async (annotations) => {
         for (const a of annotations) rows.set(a.id, a)
       },
       nameDocument: async () => {},
       listDocuments: async () => [],
-      getAudio: async () => null,
+      getAudio: async (id) => audio.get(id) ?? null,
       delete: async (id) => {
         rows.delete(id)
       },
@@ -109,6 +111,44 @@ describe('useAnnotations', () => {
     expect(saved.kind === 'comment' && saved.voice?.transcript).toEqual(
       transcript,
     )
+  })
+
+  it('replaces a note’s recording with a new take and its transcript', async () => {
+    const { result } = renderHook(() => useAnnotations('doc-a'))
+    await waitFor(() => expect(result.current.ready).toBe(true))
+    const retake = {
+      mimeType: 'audio/mp4',
+      durationMs: 2000,
+      recordedAt: '2026-11-29T17:00:00.000Z',
+      transcript: {
+        raw: 'a new take',
+        provider: 'openai/gpt-transcribe',
+        transcribedAt: '2026-11-29T17:00:03.000Z',
+      },
+    }
+    const newAudio = new Blob(['mp4'], { type: 'audio/mp4' })
+    await act(async () => {
+      const note = await result.current.addNote({
+        kind: 'comment',
+        anchor,
+        body: 'old words',
+        voice: {
+          mimeType: 'audio/webm',
+          durationMs: 1000,
+          recordedAt: '2026-11-29T16:00:00.000Z',
+        },
+        audio: new Blob(['opus'], { type: 'audio/webm' }),
+      })
+      await result.current.replaceRecording(note.id, {
+        voice: retake,
+        audio: newAudio,
+        body: 'A new take.',
+      })
+    })
+    const [saved] = result.current.annotations
+    expect(saved.kind === 'comment' && saved.voice).toEqual(retake)
+    expect(saved.kind === 'comment' && saved.body).toBe('A new take.')
+    expect(await result.current.getAudio(saved.id)).toBe(newAudio)
   })
 
   it('reloads the list after an import written through writeAndReload', async () => {

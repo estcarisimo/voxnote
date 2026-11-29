@@ -1,10 +1,16 @@
-import { fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
-import type { Answer } from '../core/annotations'
+import type { Answer, Transcript } from '../core/annotations'
 import type { AnswerLength, AskRequest } from '../core/ask'
 import type { AskInput } from '../hooks/useAsk'
 import type { TextModelProvider } from '../providers/llm'
 import { AskDialog } from './AskDialog'
+import type { TranscribeFn } from './TranscribeDialog'
+
+vi.mock('../hooks/useVoiceRecorder', async () => ({
+  useVoiceRecorder: (await import('../test/fakeVoiceRecorder'))
+    .useFakeVoiceRecorder,
+}))
 
 const provider: TextModelProvider = {
   id: 'fake',
@@ -54,6 +60,11 @@ function renderDialog(
   }
   render(<AskDialog {...props} />)
   return props
+}
+
+async function showAnswer() {
+  fireEvent.click(screen.getByRole('button', { name: 'Send to Fake LLM' }))
+  await screen.findByText('The loss of quantum superposition.')
 }
 
 describe('AskDialog', () => {
@@ -170,5 +181,72 @@ describe('AskDialog', () => {
       answer,
       followUp: 'Why 3 µs?',
     })
+  })
+  it('takes a dictated follow-up and asks it on Keep', async () => {
+    let deliver: (t: Transcript) => void = () => {}
+    const transcribe = vi.fn<TranscribeFn>(
+      () =>
+        new Promise((resolve) => {
+          deliver = resolve
+        }),
+    )
+    const onKeep = vi.fn()
+    render(
+      <AskDialog
+        input={input}
+        provider={provider}
+        model="m1"
+        language=""
+        length="paragraph"
+        onLengthChange={vi.fn()}
+        onConfirm={async () => answer}
+        onKeep={onKeep}
+        onCancel={vi.fn()}
+        transcribe={transcribe}
+      />,
+    )
+    await showAnswer()
+    await act(async () => {
+      fireEvent.click(
+        screen.getByRole('button', { name: 'Dictate a follow-up question' }),
+      )
+    })
+    // Keep waits while recording: the follow-up on its way would be lost.
+    expect(screen.getByRole('button', { name: 'Keep' })).toHaveProperty(
+      'disabled',
+      true,
+    )
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: '■ Stop' }))
+    })
+    expect(transcribe.mock.calls[0][0].quote).toBe(input.quote)
+    // And while transcribing.
+    expect(screen.getByRole('button', { name: 'Keep' })).toHaveProperty(
+      'disabled',
+      true,
+    )
+    await act(async () =>
+      deliver({
+        raw: 'Why does it lose superposition?',
+        provider: 'fake/stt-1',
+        transcribedAt: '2026-11-29T17:00:05.000Z',
+      }),
+    )
+    expect(
+      screen.getByRole('textbox', { name: 'Follow-up question (optional)' }),
+    ).toHaveProperty('value', 'Why does it lose superposition?')
+    fireEvent.click(screen.getByRole('button', { name: 'Keep and ask…' }))
+    expect(onKeep).toHaveBeenCalledWith({
+      answer,
+      followUp: 'Why does it lose superposition?',
+    })
+  })
+
+  it('offers no dictation without a transcriber', async () => {
+    renderDialog()
+    await showAnswer()
+    expect(
+      screen.queryByRole('button', { name: 'Dictate a follow-up question' }),
+    ).toBeNull()
   })
 })

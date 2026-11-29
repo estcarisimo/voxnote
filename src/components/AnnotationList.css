@@ -344,3 +344,9 @@
   flex: 1;
   font: inherit;
 }
+
+.annotation-list-note {
+  margin: 0;
+  font-size: 0.85rem;
+  color: var(--text);
+}

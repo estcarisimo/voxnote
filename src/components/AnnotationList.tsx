@@ -8,12 +8,19 @@ import {
   type Comment,
   type Highlight,
   type Note,
+  type Transcript,
   type Visibility,
 } from '../core/annotations'
 import { ANSWER_LENGTH_LABELS, answerLabel } from '../core/ask'
 import { cleanUpLabel } from '../core/cleanUp'
+import { appendDictation } from '../core/dictation'
 import { HIGHLIGHT_PALETTE, type HighlightColor } from '../core/palette'
 import { ColorDots } from './ColorDots'
+import { Dictate } from './DictateControl'
+import type { Retake } from '../hooks/useAnnotations'
+import type { AutoTranscribeState } from '../hooks/useTranscription'
+import type { Recording } from '../hooks/useVoiceRecorder'
+import type { TranscribeFn } from './TranscribeDialog'
 import { formatDuration } from '../core/recording'
 import {
   EMPTY_FILTER,
@@ -55,6 +62,26 @@ interface AnnotationListProps {
   onDeleteAnswer?: (comment: Comment, answer: Answer) => Promise<void>
   /** Transcripts still on their way to notes saved before they arrived. */
   arrivals?: Readonly<Record<string, TranscriptArrival>>
+  /**
+   * Offers dictation in the edit box: the consent-gated transcription the
+   * composer uses. Without it, or without onReplaceRecording, the editor is
+   * typed only.
+   */
+  transcribe?: TranscribeFn | null
+  /** The document's standing consent to transcribe on Stop. */
+  autoTranscribe?: AutoTranscribeState | null
+  /**
+   * Saves a take dictated in the edit box as the note's recording, with its
+   * raw transcript and the edited text; rejecting keeps the editor open.
+   */
+  onReplaceRecording?: (note: Note, take: Retake) => Promise<void>
+}
+
+/** Dictation offered while editing a note's text. */
+interface Dictation {
+  transcribe: TranscribeFn
+  autoTranscribe: AutoTranscribeState | null
+  onReplaceRecording: (note: Note, take: Retake) => Promise<void>
 }
 
 /** A transcript requested on Stop for a note saved before it returned. */
@@ -85,9 +112,20 @@ export function AnnotationList({
   onAsk,
   onDeleteAnswer,
   arrivals,
+  transcribe,
+  autoTranscribe,
+  onReplaceRecording,
 }: AnnotationListProps) {
   const [groupBy, setGroupBy] = useState<GroupBy>('kind')
   const [filter, setFilter] = useState<ReviewFilter>(EMPTY_FILTER)
+  const dictation: Dictation | null =
+    transcribe && onReplaceRecording
+      ? {
+          transcribe,
+          autoTranscribe: autoTranscribe ?? null,
+          onReplaceRecording,
+        }
+      : null
 
   if (annotations.length === 0) {
     return (
@@ -145,6 +183,7 @@ export function AnnotationList({
             onAsk={onAsk}
             onDeleteAnswer={onDeleteAnswer}
             arrivals={arrivals}
+            dictation={dictation}
           />
         ))
       )}
@@ -301,6 +340,7 @@ function ReviewGroupSection({
   onAsk,
   onDeleteAnswer,
   arrivals,
+  dictation,
 }: {
   label: string
   headed: boolean
@@ -317,6 +357,7 @@ function ReviewGroupSection({
   onAsk?: (comment: Comment, question?: string) => Promise<boolean>
   onDeleteAnswer?: (comment: Comment, answer: Answer) => Promise<void>
   arrivals?: Readonly<Record<string, TranscriptArrival>>
+  dictation: Dictation | null
 }) {
   const headingId = useId()
   return (
@@ -352,6 +393,7 @@ function ReviewGroupSection({
                 onAsk={onAsk}
                 onDeleteAnswer={onDeleteAnswer}
                 arrival={arrivals?.[a.id]}
+                dictation={dictation}
               />
             ) : (
               <HighlightItem
@@ -516,6 +558,7 @@ function NoteItem({
   onAsk,
   onDeleteAnswer,
   arrival,
+  dictation,
 }: {
   note: Note
   onSelect: (a: Annotation) => void
@@ -528,6 +571,7 @@ function NoteItem({
   onAsk?: (comment: Comment, question?: string) => Promise<boolean>
   onDeleteAnswer?: (comment: Comment, answer: Answer) => Promise<void>
   arrival?: TranscriptArrival
+  dictation: Dictation | null
 }) {
   const [editing, setEditing] = useState(false)
   const [asking, setAsking] = useState(false)
@@ -618,6 +662,7 @@ function NoteItem({
         <AnswerList
           comment={c}
           answers={c.answers}
+          dictation={dictation}
           onDeleteAnswer={onDeleteAnswer}
           onFollowUp={
             onPassage && onAsk
@@ -629,8 +674,13 @@ function NoteItem({
       {editing ? (
         <BodyEditor
           comment={c}
-          onSave={async (body) => {
-            await onUpdateBody(c, body)
+          dictation={dictation}
+          onSave={async (body, take) => {
+            if (take && dictation) {
+              await dictation.onReplaceRecording(c, { ...take, body })
+            } else {
+              await onUpdateBody(c, body)
+            }
             setEditing(false)
           }}
           onCancel={() => setEditing(false)}
@@ -716,11 +766,14 @@ function NoteItem({
 function AnswerList({
   comment,
   answers,
+  dictation,
   onDeleteAnswer,
   onFollowUp,
 }: {
   comment: Comment
   answers: readonly Answer[]
+  /** Offers voice for the follow-up box; null keeps it typed only. */
+  dictation: Dictation | null
   onDeleteAnswer?: (comment: Comment, answer: Answer) => Promise<void>
   /**
    * Asks the next question of the thread; resolves true once an answer to
@@ -732,10 +785,11 @@ function AnswerList({
   const [deleting, setDeleting] = useState<string | null>(null)
   const [followUp, setFollowUp] = useState('')
   const [asking, setAsking] = useState(false)
+  const [dictating, setDictating] = useState(false)
 
   async function ask() {
     const question = followUp.trim()
-    if (!onFollowUp || question === '') return
+    if (!onFollowUp || question === '' || dictating) return
     setAsking(true)
     setError(null)
     try {
@@ -809,7 +863,7 @@ function AnswerList({
             aria-label="Follow-up question"
             rows={2}
             value={followUp}
-            placeholder="Still unclear? Ask a follow-up."
+            placeholder="Still unclear? Type or dictate a follow-up."
             disabled={asking}
             onChange={(e) => setFollowUp(e.target.value)}
             onKeyDown={(e) => {
@@ -818,12 +872,25 @@ function AnswerList({
           />
           <button
             type="button"
-            disabled={asking || followUp.trim() === ''}
+            disabled={asking || dictating || followUp.trim() === ''}
             onClick={() => void ask()}
           >
             {asking ? 'Asking…' : 'Ask…'}
           </button>
         </div>
+      )}
+      {onFollowUp && dictation && (
+        <Dictate
+          label="Dictate a follow-up question"
+          hint="Speak instead of typing: the transcript goes after any text in the box"
+          transcribe={dictation.transcribe}
+          autoTranscribe={dictation.autoTranscribe}
+          quote={quoteOf(comment.anchor)}
+          onBusyChange={setDictating}
+          onTranscript={(t) =>
+            setFollowUp((prev) => appendDictation(prev, t.raw))
+          }
+        />
       )}
     </details>
   )
@@ -831,27 +898,54 @@ function AnswerList({
 
 function BodyEditor({
   comment,
+  dictation,
   onSave,
   onCancel,
 }: {
   comment: Note
-  onSave: (body: string) => Promise<void>
+  dictation: Dictation | null
+  /** With a dictated take, the take becomes the note's recording. */
+  onSave: (body: string, take?: Omit<Retake, 'body'>) => Promise<void>
   onCancel: () => void
 }) {
   const [body, setBody] = useState(comment.body)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  // A take being recorded or transcribed: saving now would race it.
+  const [dictating, setDictating] = useState(false)
+  // The take whose text replaced the box; Save stores it with its raw
+  // transcript as the note's recording.
+  const [dictated, setDictated] = useState<{
+    transcript: Transcript
+    take: Recording
+  } | null>(null)
   const unchanged =
     comment.kind === 'suggestion' && body.trim() === comment.original.trim()
   const canSave =
-    !saving && !unchanged && (body.trim() !== '' || comment.voice !== undefined)
+    !saving &&
+    !dictating &&
+    !unchanged &&
+    (body.trim() !== '' || comment.voice !== undefined || dictated !== null)
 
   async function save() {
     if (!canSave) return
     setSaving(true)
     setError(null)
     try {
-      await onSave(body)
+      if (dictated) {
+        const { take, transcript } = dictated
+        await onSave(body, {
+          voice: {
+            mimeType: take.mimeType,
+            durationMs: Math.round(take.durationMs),
+            recordedAt: take.recordedAt,
+            transcript,
+          },
+          audio: take.blob,
+        })
+      } else {
+        await onSave(body)
+      }
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : String(err))
       setSaving(false)
@@ -869,10 +963,37 @@ function BodyEditor({
         autoFocus
         onChange={(e) => setBody(e.target.value)}
         onKeyDown={(e) => {
-          if (e.key === 'Escape') onCancel()
+          if (e.key === 'Escape' && !dictating) onCancel()
           if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) void save()
         }}
       />
+      {dictation && (
+        <Dictate
+          label={
+            comment.kind === 'suggestion'
+              ? 'Dictate the replacement'
+              : 'Dictate the comment'
+          }
+          transcribe={dictation.transcribe}
+          autoTranscribe={dictation.autoTranscribe}
+          quote={quoteOf(comment.anchor)}
+          onBusyChange={setDictating}
+          onTranscript={(transcript, take) => {
+            setBody(transcript.raw)
+            setDictated({ transcript, take })
+          }}
+        />
+      )}
+      {dictated && (
+        <p className="annotation-list-note" role="status">
+          The text above is your new take, transcribed by{' '}
+          {dictated.transcript.provider}.{' '}
+          {comment.voice
+            ? 'Save replaces the saved recording and its transcript with it.'
+            : `Save attaches it as the ${labelFor(comment)}’s recording.`}{' '}
+          Cancel keeps the {labelFor(comment)} as it was.
+        </p>
+      )}
       {comment.voice?.transcript && (
         <details className="annotation-list-raw">
           <summary>
@@ -893,7 +1014,7 @@ function BodyEditor({
         </p>
       )}
       <div className="annotation-list-actions">
-        <button type="button" onClick={onCancel} disabled={saving}>
+        <button type="button" onClick={onCancel} disabled={saving || dictating}>
           Cancel
         </button>
         <button
@@ -907,6 +1028,10 @@ function BodyEditor({
       </div>
     </div>
   )
+}
+
+function labelFor(note: Note): string {
+  return note.kind === 'suggestion' ? 'suggestion' : 'comment'
 }
 
 /** Loads the recording on demand and plays it; nothing is fetched remotely. */

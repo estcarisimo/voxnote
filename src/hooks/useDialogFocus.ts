@@ -4,8 +4,15 @@ const FOCUSABLE =
   'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [href], [tabindex]:not([tabindex="-1"])'
 
 /**
+ * The open dialogs, oldest first. Only the last one answers Escape and Tab:
+ * a consent dialog opened over the Ask dialog closes alone.
+ */
+const openDialogs: HTMLElement[] = []
+
+/**
  * Keeps keyboard focus inside a modal dialog: moves focus into it on mount,
  * cycles Tab within it, closes on Escape, and restores focus afterwards.
+ * With dialogs stacked, only the topmost one does any of this.
  *
  * `onEscape` is read through a ref: callers pass a fresh closure on every
  * render, and re-running the effect for that would yank focus back to the
@@ -24,12 +31,14 @@ export function useDialogFocus(
     const dialog = ref.current
     if (!dialog) return
     const previous = document.activeElement as HTMLElement | null
+    openDialogs.push(dialog)
     const focusable = () =>
       Array.from(dialog.querySelectorAll<HTMLElement>(FOCUSABLE))
     const initial = focusable()[0]
     if (initial) initial.focus()
 
     const onKeyDown = (event: KeyboardEvent) => {
+      if (openDialogs[openDialogs.length - 1] !== dialog) return
       if (event.key === 'Escape') {
         event.preventDefault()
         onEscapeRef.current()
@@ -44,7 +53,10 @@ export function useDialogFocus(
       if (event.shiftKey && (active === first || !dialog.contains(active))) {
         event.preventDefault()
         last.focus()
-      } else if (!event.shiftKey && active === last) {
+      } else if (
+        !event.shiftKey &&
+        (active === last || !dialog.contains(active))
+      ) {
         event.preventDefault()
         first.focus()
       }
@@ -52,7 +64,16 @@ export function useDialogFocus(
     document.addEventListener('keydown', onKeyDown)
     return () => {
       document.removeEventListener('keydown', onKeyDown)
-      previous?.focus()
+      const index = openDialogs.lastIndexOf(dialog)
+      if (index !== -1) openDialogs.splice(index, 1)
+      // The control that opened this dialog may be gone (a Stop button that
+      // became Dictate): then focus goes to the dialog now on top, if any.
+      if (previous?.isConnected) {
+        previous.focus()
+      } else {
+        const below = openDialogs[openDialogs.length - 1]
+        below?.querySelector<HTMLElement>(FOCUSABLE)?.focus()
+      }
     }
   }, [ref])
 }

@@ -12,9 +12,13 @@ import {
   type AnswerLength,
   type AskRequest,
 } from '../core/ask'
+import { appendDictation } from '../core/dictation'
 import { useDialogFocus } from '../hooks/useDialogFocus'
 import type { AskInput, AskOutcome } from '../hooks/useAsk'
 import type { TextModelProvider } from '../providers/llm'
+import { Dictate } from './DictateControl'
+import type { TranscribeFn } from './TranscribeDialog'
+import type { AutoTranscribeState } from '../hooks/useTranscription'
 import './Dialog.css'
 
 interface AskDialogProps {
@@ -31,15 +35,19 @@ interface AskDialogProps {
   onKeep: (outcome: AskOutcome) => void
   /** Cancel, Discard, or Escape; while sending, the caller aborts. */
   onCancel: () => void
+  /** Offers voice for the follow-up box; absent keeps it typed only. */
+  transcribe?: TranscribeFn | null
+  /** The document's standing consent to transcribe on Stop. */
+  autoTranscribe?: AutoTranscribeState | null
 }
 
 /**
  * Two steps. Consent: nothing leaves the device until "Send" is tapped, and
  * the text above it says what is sent, where, to which model, and with which
  * prompt. Answer: shown with who wrote it; only Keep stores it beside the
- * comment, and the comment's text never changes. A follow-up typed under
- * the answer keeps it and opens the next question of the thread, which goes
- * through this same consent step.
+ * comment, and the comment's text never changes. A follow-up typed or
+ * dictated under the answer keeps it and opens the next question of the
+ * thread, which goes through this same consent step.
  */
 export function AskDialog({
   input,
@@ -51,12 +59,15 @@ export function AskDialog({
   onConfirm,
   onKeep,
   onCancel,
+  transcribe = null,
+  autoTranscribe = null,
 }: AskDialogProps) {
   const [includeSurrounding, setIncludeSurrounding] = useState(false)
   const [sending, setSending] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [answer, setAnswer] = useState<Answer | null>(null)
   const [followUp, setFollowUp] = useState('')
+  const [dictating, setDictating] = useState(false)
   const dialogRef = useRef<HTMLDivElement>(null)
   useDialogFocus(dialogRef, onCancel)
 
@@ -136,10 +147,23 @@ export function AskDialog({
               rows={2}
               value={followUp}
               maxLength={MAX_QUESTION_CHARS}
-              placeholder="Still unclear? Ask the next question here."
+              placeholder="Still unclear? Type or dictate the next question."
               onChange={(e) => setFollowUp(e.target.value)}
             />
           </label>
+          {transcribe && (
+            <Dictate
+              label="Dictate a follow-up question"
+              hint="Speak instead of typing: the transcript goes after any text in the box"
+              transcribe={transcribe}
+              autoTranscribe={autoTranscribe}
+              quote={input.quote}
+              onBusyChange={setDictating}
+              onTranscript={(t) =>
+                setFollowUp((prev) => appendDictation(prev, t.raw))
+              }
+            />
+          )}
           <div className="dialog-actions">
             <button type="button" onClick={onCancel}>
               Discard
@@ -148,6 +172,8 @@ export function AskDialog({
               <button
                 type="button"
                 className="is-primary"
+                // Not while dictating: the follow-up on its way would be lost.
+                disabled={dictating}
                 onClick={() => onKeep({ answer, followUp: null })}
               >
                 Keep
@@ -158,6 +184,7 @@ export function AskDialog({
               <button
                 type="button"
                 className="is-primary"
+                disabled={dictating}
                 onClick={() => onKeep({ answer, followUp: next })}
               >
                 Keep and ask…

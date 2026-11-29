@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import {
   createComment,
@@ -17,6 +17,12 @@ import {
 import { withAnswer } from '../core/ask'
 import type { HighlightColor } from '../core/palette'
 import { AnnotationList } from './AnnotationList'
+import type { TranscribeFn } from './TranscribeDialog'
+
+vi.mock('../hooks/useVoiceRecorder', async () => ({
+  useVoiceRecorder: (await import('../test/fakeVoiceRecorder'))
+    .useFakeVoiceRecorder,
+}))
 
 const anchor: TextAnchor = {
   type: 'text',
@@ -561,6 +567,63 @@ describe('AnnotationList', () => {
         <AnnotationList annotations={[comment]} selectedId={null} {...noop} />,
       )
       expect(screen.queryByRole('button', { name: 'Ask…' })).toBeNull()
+    })
+
+    it('dictates a follow-up into the thread box, after what was typed', async () => {
+      const asked = withAnswer(
+        createComment({
+          documentId: 'd',
+          anchor,
+          body: 'What is decoherence?',
+        }),
+        answer,
+      )
+      const onAsk = vi
+        .fn<(c: Comment, q?: string) => Promise<boolean>>()
+        .mockResolvedValue(true)
+      const transcribe = vi.fn<TranscribeFn>(async () => ({
+        raw: 'And why does it take 3 µs?',
+        provider: 'fake/stt-1',
+        transcribedAt: '2026-11-29T17:00:05.000Z',
+      }))
+      render(
+        <AnnotationList
+          annotations={[asked]}
+          selectedId={null}
+          {...noop}
+          onAsk={onAsk}
+          transcribe={transcribe}
+          onReplaceRecording={async () => {}}
+        />,
+      )
+      const followUp = screen.getByRole('textbox', {
+        name: 'Follow-up question',
+      })
+      fireEvent.change(followUp, { target: { value: 'Still unclear.' } })
+      await act(async () => {
+        fireEvent.click(
+          screen.getByRole('button', { name: 'Dictate a follow-up question' }),
+        )
+      })
+      // Ask waits while the dictation is under way.
+      const askButton = screen.getByRole('button', {
+        name: 'Ask…',
+      }) as HTMLButtonElement
+      expect(askButton.disabled).toBe(true)
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: '■ Stop' }))
+      })
+      expect(transcribe.mock.calls[0][0].quote).toBe('quoted words')
+      expect(followUp).toHaveProperty(
+        'value',
+        'Still unclear. And why does it take 3 µs?',
+      )
+      expect(askButton.disabled).toBe(false)
+      fireEvent.click(askButton)
+      expect(onAsk).toHaveBeenCalledWith(
+        asked,
+        'Still unclear. And why does it take 3 µs?',
+      )
     })
 
     it('lists kept answers as written by a model, deletes one, and filters by them', async () => {
