@@ -92,6 +92,20 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- **`npm audit` clears the critical `cross-spawn` advisories.** The locked
+  dev dependency was `cross-spawn` 7.0.6 (`foreground-child` asks for
+  `^7.0.6`). That release is inside GHSA-ghv9-86vm-4v8m,
+  GHSA-m6qr-m48x-3xhh and GHSA-w3gc-668g-rf8f: command and argument
+  injection on Windows when a batch file is spawned. The Security workflow
+  on `main` still passed on 2026-11-30
+  (run 46496241398: 4 moderate findings, none at high or critical). The
+  same lockfile failed `--audit-level=high` on 2026-12-03 in Dependabot
+  PRs #51 and #52, and again on 2026-12-07 with npm 11.19.1 (1 critical,
+  5 moderate). The lockfile now resolves 7.1.2, the current 7.x release
+  inside that range: 7.1.1 is the first release that covers all three
+  advisories, and 7.1.2 also restores the Windows batch-file `PATH`
+  behavior 7.1.0 broke. `npm audit --audit-level=high` exits 0; the five
+  moderate findings stay under the CI threshold.
 - **Polish no longer calls Claude Fable 5.1.** The built-in Anthropic list
   still offered `claude-fable-5-1` after Claude Fable 5.2
   (`claude-fable-5-2`) was released, so picking Fable sent 5.1; the model
